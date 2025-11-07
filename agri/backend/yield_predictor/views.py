@@ -425,3 +425,59 @@ class SetDefaultPresetView(APIView):
         except Exception as e:
             logger.exception('Failed to set default preset')
             return Response({'error': 'failed to set default'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class PresetDetailView(APIView):
+    """Retrieve, update (rename/config), or delete a preset. PATCH/DELETE require admin."""
+
+    def get_object(self, pk):
+        try:
+            return CategoryPreset.objects.get(id=pk)
+        except CategoryPreset.DoesNotExist:
+            return None
+
+    def get(self, request, pk, *args, **kwargs):
+        obj = self.get_object(pk)
+        if not obj:
+            return Response({'error': 'not found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(CategoryPresetSerializer(obj).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk, *args, **kwargs):
+        # admin only
+        if not request.user or not request.user.is_staff:
+            return Response({'error': 'admin only'}, status=status.HTTP_403_FORBIDDEN)
+        obj = self.get_object(pk)
+        if not obj:
+            return Response({'error': 'not found'}, status=status.HTTP_404_NOT_FOUND)
+        data = request.data
+        name = data.get('name')
+        config = data.get('config')
+        is_default = data.get('is_default')
+        try:
+            if name:
+                obj.name = name
+            if config is not None:
+                obj.config = config
+            if is_default is not None:
+                if bool(is_default):
+                    CategoryPreset.objects.filter(is_default=True).update(is_default=False)
+                obj.is_default = bool(is_default)
+            obj.save()
+            return Response({'ok': True, 'preset': CategoryPresetSerializer(obj).data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception('Failed to update preset')
+            return Response({'error': 'failed to update preset'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def delete(self, request, pk, *args, **kwargs):
+        # admin only
+        if not request.user or not request.user.is_staff:
+            return Response({'error': 'admin only'}, status=status.HTTP_403_FORBIDDEN)
+        obj = self.get_object(pk)
+        if not obj:
+            return Response({'error': 'not found'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            obj.delete()
+            return Response({'ok': True}, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception('Failed to delete preset')
+            return Response({'error': 'failed to delete preset'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
