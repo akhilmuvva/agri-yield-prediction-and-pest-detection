@@ -1,0 +1,9 @@
+django>=5.0.6
+djangorestframework>=3.14
+# djongo removed for local dev; switch back if you need MongoDB integration
+# djongo>=1.5.3
+# tensorflow removed from requirements for quicker setup; install it only if you need model inference
+# tensorflow>=2.10.0
+numpy
+Pillow
+django-cors-headers
