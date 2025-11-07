@@ -1,0 +1,25 @@
+{
+  "name": "agritech-hero",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+  "backend:install": "cd backend && .\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt",
+  "backend:migrate": "cd backend && .\\.venv\\Scripts\\python.exe manage.py migrate --noinput",
+  "backend:start": "cd backend && .\\.venv\\Scripts\\python.exe manage.py runserver 8000",
+    "dev:backend": "npm run backend:migrate && npm run backend:start",
+    "dev:all": "concurrently \"npm:backend:start\" \"npx wait-on http://localhost:8000 && npm:dev\""
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^7.9.5"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "vite": "^5.0.0"
+  }
+}

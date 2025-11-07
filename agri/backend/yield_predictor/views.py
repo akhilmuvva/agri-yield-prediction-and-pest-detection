@@ -1,8 +1,8 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from .serializers import YieldPredictionSerializer, YieldRequestSerializer
-from .models import YieldPredictionResult, ModelMetadata
+from .serializers import YieldPredictionSerializer, YieldRequestSerializer, CategoryPresetSerializer
+from .models import YieldPredictionResult, ModelMetadata, CategoryPreset
 from rest_framework.permissions import IsAdminUser
 from rest_framework.parsers import MultiPartParser, FormParser
 
@@ -22,6 +22,43 @@ except Exception as e:
     logging.getLogger(__name__).warning(f"TensorFlow not available for yield predictor: {e}")
 
 logger = logging.getLogger(__name__)
+
+# define known/default presets on the server so we can recognize them by config
+DEFAULT_PRESETS = {
+    'relative': {
+        'mode': 'ratio',
+        'buckets': [
+            { 'threshold': 0.75, 'label': 'Very Poor', 'color': '#c9302c' },
+            { 'threshold': 0.9, 'label': 'Poor', 'color': '#d9534f' },
+            { 'threshold': 1.0, 'label': 'Below average', 'color': '#f0ad4e' },
+            { 'threshold': 1.1, 'label': 'Average', 'color': '#5bc0de' },
+            { 'threshold': 1.25, 'label': 'Above average', 'color': '#5cb85c' },
+            { 'threshold': float('inf'), 'label': 'Excellent', 'color': '#4a8a0f' }
+        ]
+    },
+    'absolute': {
+        'mode': 'absolute',
+        'buckets': [
+            { 'threshold': 2.0, 'label': 'Very Low', 'color': '#c9302c' },
+            { 'threshold': 3.5, 'label': 'Low', 'color': '#f0ad4e' },
+            { 'threshold': 5.0, 'label': 'Average', 'color': '#5bc0de' },
+            { 'threshold': 7.0, 'label': 'High', 'color': '#5cb85c' },
+            { 'threshold': float('inf'), 'label': 'Outstanding', 'color': '#4a8a0f' }
+        ]
+    },
+    'crop': {
+        'mode': 'crop',
+        'map': {
+            'Wheat': [0.75,0.9,1.0,1.1,1.25],
+            'Rice': [0.75,0.9,1.0,1.1,1.25],
+            'Maize': [0.75,0.9,1.0,1.1,1.25],
+            'Cotton': [0.75,0.9,1.0,1.1,1.25],
+            'Sugarcane': [0.75,0.9,1.0,1.1,1.25]
+        },
+        'labels': ['Very Poor','Poor','Below average','Average','Above average','Excellent'],
+        'colors': ['#c9302c','#d9534f','#f0ad4e','#5bc0de','#5cb85c','#4a8a0f']
+    }
+}
 
 # Model path configurable via environment variable
 YIELD_MODEL_PATH = os.environ.get('YIELD_MODEL_PATH', os.path.join(os.path.dirname(os.path.dirname(__file__)), '..', 'model_yield.h5'))
@@ -297,4 +334,94 @@ class ModelInfoView(APIView):
         info['model_loaded'] = True
         info['expected_features'] = expected_features
         info['feature_names'] = meta.feature_names if meta and meta.feature_names else None
+        # include active category preset if available
+        try:
+            active = CategoryPreset.objects.filter(is_default=True).order_by('-updated_at').first()
+            if not active:
+                active = CategoryPreset.objects.order_by('-updated_at').first()
+            if active:
+                ap = CategoryPresetSerializer(active).data
+                # try to map the active config to a well-known preset name
+                try:
+                    cfg = ap.get('config')
+                    well_known = None
+                    for k, v in DEFAULT_PRESETS.items():
+                        # simple equality check; works if structure matches
+                        if cfg == v:
+                            well_known = k
+                            break
+                    if well_known:
+                        ap['well_known_name'] = well_known
+                except Exception:
+                    pass
+                info['active_preset'] = ap
+            else:
+                info['active_preset'] = None
+        except Exception:
+            info['active_preset'] = None
         return Response(info, status=status.HTTP_200_OK)
+
+
+
+
+
+class PresetListView(APIView):
+    """List presets (GET) and create/update presets (POST). POST requires admin."""
+    permission_classes = []
+
+    def get(self, request, *args, **kwargs):
+        try:
+            presets = CategoryPreset.objects.order_by('-is_default', '-updated_at').all()
+            ser = CategoryPresetSerializer(presets, many=True)
+            return Response({'presets': ser.data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception('Failed to list presets')
+            return Response({'error': 'failed to list presets'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def post(self, request, *args, **kwargs):
+        # admin only
+        if not request.user or not request.user.is_staff:
+            return Response({'error': 'admin only'}, status=status.HTTP_403_FORBIDDEN)
+        data = request.data
+        name = data.get('name')
+        config = data.get('config')
+        is_default = bool(data.get('is_default'))
+        if not name or not config:
+            return Response({'error': 'name and config are required'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            # if making default, clear existing default flags
+            if is_default:
+                CategoryPreset.objects.filter(is_default=True).update(is_default=False)
+            obj, created = CategoryPreset.objects.update_or_create(name=name, defaults={'config': config, 'is_default': is_default})
+            return Response({'ok': True, 'created': created, 'preset': CategoryPresetSerializer(obj).data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception('Failed to save preset')
+            return Response({'error': 'failed to save preset'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class SetDefaultPresetView(APIView):
+    """Set an existing preset as the default (admin only). Accepts JSON with 'id' or 'name'."""
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        data = request.data
+        pid = data.get('id')
+        name = data.get('name')
+        if not pid and not name:
+            return Response({'error': 'id or name required'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            if pid:
+                preset = CategoryPreset.objects.get(id=pid)
+            else:
+                preset = CategoryPreset.objects.get(name=name)
+        except CategoryPreset.DoesNotExist:
+            return Response({'error': 'preset not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            CategoryPreset.objects.filter(is_default=True).update(is_default=False)
+            preset.is_default = True
+            preset.save()
+            return Response({'ok': True, 'preset': CategoryPresetSerializer(preset).data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception('Failed to set default preset')
+            return Response({'error': 'failed to set default'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

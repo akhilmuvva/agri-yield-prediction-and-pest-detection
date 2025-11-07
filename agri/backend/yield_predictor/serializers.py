@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import YieldPredictionResult
+from .models import YieldPredictionResult, CategoryPreset
 
 
 class YieldPredictionSerializer(serializers.ModelSerializer):
@@ -27,3 +27,9 @@ class YieldRequestSerializer(serializers.Serializer):
         if value not in self.ALLOWED_CROPS:
             raise serializers.ValidationError(f'unsupported crop; allowed: {", ".join(self.ALLOWED_CROPS)}')
         return value
+
+
+class CategoryPresetSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CategoryPreset
+        fields = ['id', 'name', 'config', 'is_default', 'created_at', 'updated_at']

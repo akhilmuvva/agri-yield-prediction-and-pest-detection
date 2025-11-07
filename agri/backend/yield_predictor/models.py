@@ -23,3 +23,20 @@ class ModelMetadata(models.Model):
 
     def __str__(self):
         return f"ModelMetadata(id={self.id}, file={self.filename}, expected={self.expected_features})"
+
+
+class CategoryPreset(models.Model):
+        """Stores named category presets for client UIs.
+
+        The `config` field should contain a JSON object describing the preset.
+        Example:
+            {"mode":"ratio","buckets":[{"threshold":0.8,"label":"Poor","color":"#d9534f"}, ...]}
+        """
+        name = models.CharField(max_length=100, unique=True)
+        config = models.JSONField()
+        is_default = models.BooleanField(default=False)
+        created_at = models.DateTimeField(auto_now_add=True)
+        updated_at = models.DateTimeField(auto_now=True)
+
+        def __str__(self):
+                return f"CategoryPreset(name={self.name}, default={self.is_default})"
