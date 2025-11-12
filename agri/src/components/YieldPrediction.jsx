@@ -38,11 +38,13 @@ export default function YieldPrediction() {
   const [backendAvailable, setBackendAvailable] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [extraFeaturesText, setExtraFeaturesText] = useState('');
-  const [uploadStatus, setUploadStatus] = useState(null);
+  // uploadStatus state removed (admin upload UI removed)
   const [expectedFeaturesTotal, setExpectedFeaturesTotal] = useState(null);
   const [extraFields, setExtraFields] = useState([]);
   const [featureNames, setFeatureNames] = useState(null);
   const [extraFieldErrors, setExtraFieldErrors] = useState([]);
+  const [yieldModelLoaded, setYieldModelLoaded] = useState(false);
+  const [yieldModelInfo, setYieldModelInfo] = useState(null);
   const [categoryPreset, setCategoryPreset] = useState('relative');
   const [categoryConfig, setCategoryConfig] = useState(null);
   const [customConfigText, setCustomConfigText] = useState('');
@@ -67,27 +69,48 @@ export default function YieldPrediction() {
     if (!base) return;
     (async ()=>{
       try {
-        const res = await fetch(`${base}/api/yield/model_info/`);
+        const res = await fetch(`${base}/api/model_info/`);
         if (!res.ok) return;
         const j = await res.json();
-        if (typeof j.expected_features === 'number') {
-          setExpectedFeaturesTotal(j.expected_features);
-          const needed = Math.max(0, j.expected_features - 2);
+        const server = j && (j['yield'] || j['yield_model'] || j);
+            // persist the raw yield model info for UI display
+            setYieldModelInfo(server || null);
+            setYieldModelLoaded(!!(server && server.model_loaded));
+        if (!server) return;
+        if (typeof server.expected_features === 'number') {
+          setExpectedFeaturesTotal(server.expected_features);
+          const needed = Math.max(0, server.expected_features - 2);
           setExtraFields(Array.from({length: needed}).map(()=>''));
           setExtraFieldErrors(Array.from({length: needed}).map(()=>null));
         }
-        if (j.feature_names && Array.isArray(j.feature_names)) {
-          setFeatureNames(j.feature_names);
+        // if server provides expected_input_shape, try to derive feature count
+        if (server.expected_input_shape && !server.expected_features) {
+          // if shape is (None, N) infer N
+          try {
+            const s = server.expected_input_shape;
+            if (Array.isArray(s) && s.length >= 2 && s[1]) {
+              const total = Number(s[1]);
+              if (Number.isFinite(total)) {
+                setExpectedFeaturesTotal(total);
+                const needed = Math.max(0, total - 2);
+                setExtraFields(Array.from({length: needed}).map(()=>''));
+                setExtraFieldErrors(Array.from({length: needed}).map(()=>null));
+              }
+            }
+          } catch(e) { /* ignore */ }
+        }
+        if (server.feature_names && Array.isArray(server.feature_names)) {
+          setFeatureNames(server.feature_names);
           // if feature names define count, ensure expectedFeaturesTotal aligns
-          if (!j.expected_features) {
-            const total = j.feature_names.length;
+          if (!server.expected_features) {
+            const total = server.feature_names.length;
             setExpectedFeaturesTotal(total);
             const needed = Math.max(0, total - 2);
             setExtraFields(Array.from({length: needed}).map(()=>''));
           }
           // if server exposes an active preset and user hasn't overridden locally, apply it
           try{
-            const serverPreset = j.active_preset;
+            const serverPreset = server.active_preset;
             const savedPreset = localStorage.getItem('agri:categoryPreset');
             const savedConfig = localStorage.getItem('agri:categoryConfig');
             if (serverPreset && !savedPreset && !savedConfig) {
@@ -96,6 +119,15 @@ export default function YieldPrediction() {
                 setCategoryPreset(serverPreset.name || 'server');
               }
             }
+            // if server includes filename and upload time, keep them for tooltip
+            try {
+              if (server.model_filename) {
+                setYieldModelInfo(prev => ({...(prev||{}), model_filename: server.model_filename}));
+              }
+              if (server.model_uploaded_at) {
+                setYieldModelInfo(prev => ({...(prev||{}), model_uploaded_at: server.model_uploaded_at}));
+              }
+            } catch (e) { /* ignore */ }
           }catch(e){/*ignore*/}
         }
       } catch (e) {
@@ -326,16 +358,12 @@ export default function YieldPrediction() {
             <h4>Step 2: Enter Your Farming Data</h4>
             <p className="muted">Provide specific details about your farming practices</p>
 
-            {!backendAvailable && (
-              <div className="model-warning" style={{background:'#fff7f0',border:'1px solid #ffd2b0',padding:'8px',borderRadius:6,marginBottom:12}}>
-                <strong>Note:</strong> No yield prediction service detected. The app will use a local heuristic. To enable real predictions, deploy a yield prediction backend and set <code>VITE_API_BASE</code>.
-              </div>
-            )}
+            {/* Backend availability banner removed by project decision — the app will always fall back to the local heuristic when no backend is configured.*/}
 
             <div style={{marginBottom:12}}>
               <label style={{fontSize:13,display:'flex',alignItems:'center',gap:8}}>
                 <input type="checkbox" checked={advanced} onChange={(e)=>setAdvanced(e.target.checked)} />
-                <span>Show advanced inputs / model upload</span>
+                <span>Show advanced inputs</span>
               </label>
             </div>
 
@@ -347,51 +375,7 @@ export default function YieldPrediction() {
 
                 {/* structured fields will be rendered below (outside this card) when model_info reports expected features */}
 
-                <h5 style={{marginTop:12}}>Upload model (admin only)</h5>
-                <p className="muted">Upload a Keras model (.h5 or .keras). This endpoint requires an authenticated admin account.</p>
-                <input id="model-file" type="file" accept=".h5,.keras" />
-                <div style={{marginTop:8}}>
-                  <button type="button" className="btn" onClick={async ()=>{
-                    const base = import.meta.env.VITE_API_BASE || '';
-                    if (!base) { setUploadStatus({ok:false,message:'No backend configured (VITE_API_BASE)'}); return; }
-                    const input = document.getElementById('model-file');
-                    if (!input || !input.files || input.files.length===0) { setUploadStatus({ok:false,message:'No file selected'}); return; }
-                    const fd = new FormData();
-                    fd.append('model', input.files[0]);
-                    try {
-                      setUploadStatus({pending:true});
-                      const res = await fetch(`${base}/api/yield/upload_model/`, { method: 'POST', body: fd, credentials: 'include' });
-                      const j = await res.json();
-                      if (!res.ok) {
-                        setUploadStatus({ok:false,message: j.model_error || j.error || JSON.stringify(j)});
-                      } else {
-                        setUploadStatus({ok:true,message: 'Model uploaded', expected: j.expected_features, info: j});
-                                    if (typeof j.expected_features === 'number') {
-                                      setExpectedFeaturesTotal(j.expected_features);
-                                      const needed = Math.max(0, j.expected_features - 2);
-                                      setExtraFields(Array.from({length: needed}).map(()=>''));
-                                      setExtraFieldErrors(Array.from({length: needed}).map(()=>null));
-                                    }
-                                    if (j.feature_names && Array.isArray(j.feature_names)) {
-                                      setFeatureNames(j.feature_names);
-                                      const total = j.feature_names.length;
-                                      const needed = Math.max(0, total - 2);
-                                      setExtraFields(Array.from({length: needed}).map(()=>''));
-                                      setExtraFieldErrors(Array.from({length: needed}).map(()=>null));
-                                    }
-                      }
-                    } catch (err) {
-                      setUploadStatus({ok:false,message: err.message});
-                    }
-                  }}>Upload model</button>
-                </div>
-                {uploadStatus && (
-                  <div style={{marginTop:8,fontSize:13}}>
-                    {uploadStatus.pending && <div>Uploading...</div>}
-                    {uploadStatus.ok && <div style={{color:'#107010'}}>Upload succeeded. Model expects: {String(uploadStatus.expected)}</div>}
-                    {uploadStatus.ok===false && <div style={{color:'#a00000'}}>Upload error: {String(uploadStatus.message)}</div>}
-                  </div>
-                )}
+                {/* model upload UI removed */}
               </div>
             )}
 
@@ -535,7 +519,24 @@ export default function YieldPrediction() {
                     ) }
                   </div>
                 </div>
-                <p className="note muted">This is a demo prediction based on simple heuristics. Use real models for production.</p>
+                <div style={{display:'flex',alignItems:'center',gap:10,marginTop:8}}>
+                  <div style={{display:'flex',alignItems:'center',gap:8}}>
+                    <div className={`model-badge ${yieldModelLoaded ? 'loaded' : 'demo'}`} aria-hidden>
+                      {yieldModelLoaded ? (yieldModelInfo && yieldModelInfo.runtime ? `Model (${String(yieldModelInfo.runtime).charAt(0).toUpperCase()+String(yieldModelInfo.runtime).slice(1)})` : 'Model') : 'Demo'}
+                    </div>
+                    <div className="model-runtime">
+                      <div className="model-info-icon" tabIndex={0} data-tooltip={yieldModelLoaded ? (yieldModelInfo && yieldModelInfo.runtime ? `Runtime: ${String(yieldModelInfo.runtime)}${yieldModelInfo.model_filename ? ` • ${yieldModelInfo.model_filename}` : ''}${yieldModelInfo.model_uploaded_at ? ` • ${new Date(yieldModelInfo.model_uploaded_at).toLocaleString()}` : ''}` : 'Server model loaded') : 'Using demo heuristic'}>
+                          i
+                        </div>
+                    </div>
+                  </div>
+                  <p className="note muted" style={{margin:0}}>
+                    This is a demo prediction based on simple heuristics. Use real models for production.
+                    {yieldModelInfo && yieldModelInfo.expected_features && !yieldModelLoaded && (
+                      <span style={{display:'block',fontSize:12,color:'#444',marginTop:6}}>Server expects {yieldModelInfo.expected_features} feature(s): {Array.isArray(yieldModelInfo.feature_names) ? yieldModelInfo.feature_names.join(', ') : ''}</span>
+                    )}
+                  </p>
+                </div>
               </div>
             )}
           </form>

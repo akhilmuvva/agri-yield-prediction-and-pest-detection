@@ -3,7 +3,16 @@ djangorestframework>=3.14
 # djongo removed for local dev; switch back if you need MongoDB integration
 # djongo>=1.5.3
 # tensorflow removed from requirements for quicker setup; install it only if you need model inference
-# tensorflow>=2.10.0
 numpy
 Pillow
 django-cors-headers
+
+# Optional heavy ML runtimes - include these if CI should run the full test-suite
+# Note: these packages are large and will increase CI runtime and image size.
+# If you only need them in CI, consider installing them conditionally in the workflow.
+torch
+onnx
+onnxruntime
+onnxscript
+# Use `tensorflow-cpu` to reduce CI image size when GPU isn't required
+tensorflow-cpu

@@ -66,14 +66,15 @@ export default function PestDetection() {
   }
 
   useEffect(()=>{
-    // Check backend model status so UI can show if inference is available
+    // Check backend combined model_info so UI can show if inference is available
     const base = import.meta.env.VITE_API_BASE || '';
-    const statusUrl = `${base}/api/status`;
-    fetch(statusUrl).then(async res => {
+    if (!base) return setModelLoaded(false);
+    const infoUrl = `${base}/api/model_info/`;
+    fetch(infoUrl).then(async res => {
       if (!res.ok) return setModelLoaded(false);
-      const data = await res.json().catch(()=>({model_loaded:false}));
-      setModelLoaded(Boolean(data.model_loaded));
-    }).catch(err => { console.warn('Status check failed', err); setModelLoaded(false); });
+      const data = await res.json().catch(()=>({pest:{model_loaded:false}}));
+      setModelLoaded(Boolean(data && data.pest && data.pest.model_loaded));
+    }).catch(err => { console.warn('Model info check failed', err); setModelLoaded(false); });
   },[])
 
   return (
@@ -85,11 +86,7 @@ export default function PestDetection() {
         </header>
 
         <div className="pest-grid">
-          {!modelLoaded && (
-            <div className="model-status-banner" style={{background:'#fff4e5',border:'1px solid #ffd7a8',padding:'8px',borderRadius:6,marginBottom:12}}>
-              <strong>Model unavailable:</strong> Real inference is disabled. Uploads will be saved and mock detection may be used until a model is provided.
-            </div>
-          )}
+          {/* Model status banner removed — the UI will fall back to mock detection when the backend/model is unavailable. */}
           <form className="card upload-card" onSubmit={handleDetect}>
             <h4>Upload Crop Image</h4>
             <p className="muted">Take a clear photo of affected leaves or crops</p>

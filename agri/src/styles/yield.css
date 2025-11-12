@@ -34,6 +34,28 @@
 .confidence{color:var(--muted);font-weight:700}
 .note{font-size:13px}
 
+/* small badge to indicate whether a server model is available */
+.model-badge{display:inline-block;padding:6px 10px;border-radius:16px;font-weight:700;color:#fff;font-size:13px;margin-right:10px}
+.model-badge.loaded{background:#2f8f3b}
+.model-badge.demo{background:#d9534f}
+
+/* runtime tooltip (CSS-only) */
+.model-runtime {
+  display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#444
+}
+.model-info-icon{
+  width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:#eee;color:#333;font-weight:700;cursor:default;position:relative
+}
+.model-info-icon:hover::after,
+.model-info-icon:focus::after{
+  opacity:1;pointer-events:auto
+}
+.model-info-icon::after{
+  content: attr(data-tooltip);
+  position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 8px);
+  background:rgba(20,40,30,0.95);color:#fff;padding:8px;border-radius:8px;font-size:12px;white-space:nowrap;opacity:0;transition:opacity 120ms ease-in-out;pointer-events:none;z-index:40
+}
+
 @media (max-width: 900px){
   .yield-grid{grid-template-columns:1fr;}
   .two-col{grid-template-columns:1fr}

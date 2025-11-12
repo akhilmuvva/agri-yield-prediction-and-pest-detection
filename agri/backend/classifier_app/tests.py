@@ -162,7 +162,7 @@ class PredictImageViewTests(APITestCase):
 
         response = self.client.post(self.predict_url, {'image': self.invalid_file}, format='multipart')
 
-        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTABLE_MEDIA_TYPE)
+        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
         self.assertIn('error', response.data)
         self.assertIn('Unsupported file type', response.data['error'])
         self.assertIn(','.join(ACCEPTABLE_IMAGE_TYPES), response.data['error']) # Check if acceptable types are mentioned
@@ -215,7 +215,7 @@ class PredictImageViewTests(APITestCase):
 
         response = self.client.post(self.predict_url, {'image': self.invalid_file}, format='multipart')
 
-        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTABLE_MEDIA_TYPE)
+        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
         self.assertIn('error', response.data)
         self.assertIn('Unsupported file type', response.data['error'])
         self.assertIn(','.join(ACCEPTABLE_IMAGE_TYPES), response.data['error']) # Check if acceptable types are mentioned
@@ -233,7 +233,7 @@ class PredictImageViewTests(APITestCase):
 
         response = self.client.post(self.predict_url, {'image': self.invalid_file}, format='multipart')
 
-        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTABLE_MEDIA_TYPE)
+        self.assertEqual(response.status_code, status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
         self.assertIn('error', response.data)
         self.assertIn('Unsupported file type', response.data['error'])
         self.assertIn(','.join(ACCEPTABLE_IMAGE_TYPES), response.data['error']) # Check if acceptable types are mentioned

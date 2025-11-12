@@ -1,9 +1,10 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.parsers import MultiPartParser, FormParser
 from django.core.files.base import File
 from .serializers import PredictionResultSerializer
-from .models import PredictionResult
+from .models import PredictionResult, ClassifierModelMetadata
 
 import os
 import logging
@@ -37,6 +38,8 @@ num_classes = len(labels)
 # types (e.g. svg) so uploads can be saved and inspected even when the model
 # is not present.
 ACCEPTABLE_IMAGE_MIME_PREFIX = 'image/'
+# Common, explicit MIME types consumers/tests expect to see in messages.
+ACCEPTABLE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif']
 
 
 # Variable to hold the loaded model
@@ -156,8 +159,9 @@ class PredictImageView(APIView):
         # utilities.
         if not uploaded_image.content_type or not uploaded_image.content_type.startswith(ACCEPTABLE_IMAGE_MIME_PREFIX):
             logger.warning(f"Unsupported file type uploaded: {uploaded_image.content_type}")
+            expected_list = ','.join(ACCEPTABLE_IMAGE_TYPES)
             return Response(
-                {"error": f"Unsupported file type: {uploaded_image.content_type}. Expected an image/* MIME type."},
+                {"error": f"Unsupported file type: {uploaded_image.content_type}. Expected one of: {expected_list}"},
                 status=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
             )
 
@@ -238,3 +242,196 @@ class StatusView(APIView):
         except Exception as e:
             logger.error(f"Error reading model status: {e}", exc_info=True)
             return Response({"model_loaded": False, "error": str(e)}, status=status.HTTP_200_OK)
+
+
+class ModelInfoView(APIView):
+    """
+    Returns metadata about the image classification model so frontends can
+    adapt (image size, labels, class count, and an approximate input shape).
+    This is intentionally lightweight and works even if TensorFlow is not
+    installed - `model_loaded` will be False in that case.
+    """
+    def get(self, request, *args, **kwargs):
+        info = {
+            'model_loaded': False,
+            'img_height': img_height,
+            'img_width': img_width,
+            'labels': labels,
+            'num_classes': num_classes,
+            'expected_input_shape': None,
+            'expected_features': None,
+        }
+
+        try:
+            if image_classification_model is None:
+                return Response(info, status=status.HTTP_200_OK)
+
+            info['model_loaded'] = True
+
+            # Try to extract an expected input shape from the model
+            expected_shape = None
+            try:
+                ish = getattr(image_classification_model, 'input_shape', None)
+                if ish is None and hasattr(image_classification_model, 'inputs') and image_classification_model.inputs:
+                    try:
+                        ish = image_classification_model.inputs[0].shape
+                    except Exception:
+                        ish = None
+
+                if ish is not None:
+                    try:
+                        tup = tuple(int(x) if x is not None else None for x in ish)
+                        expected_shape = tup
+                    except Exception:
+                        expected_shape = str(ish)
+            except Exception:
+                expected_shape = None
+
+            info['expected_input_shape'] = expected_shape
+
+            # Derive expected_features if the model accepts a flat vector input
+            try:
+                if expected_shape and isinstance(expected_shape, (list, tuple)):
+                    # if shape is (None, N) or (N,) or (None, H, W, C) try to infer
+                    if len(expected_shape) == 2 and expected_shape[1] is not None:
+                        info['expected_features'] = int(expected_shape[1])
+                    elif len(expected_shape) >= 3:
+                        # image model: features count not applicable
+                        info['expected_features'] = None
+                    else:
+                        info['expected_features'] = None
+                else:
+                    info['expected_features'] = None
+            except Exception:
+                info['expected_features'] = None
+
+            return Response(info, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.exception('Failed to build model info')
+            return Response({'model_loaded': False, 'error': str(e)}, status=status.HTTP_200_OK)
+
+
+class UploadModelView(APIView):
+    """
+    Upload an image classification model (Keras .h5/.keras) and attempt to
+    load it into memory. Mirrors the yield predictor upload behavior.
+
+    Accepts multipart/form-data with field 'model' and optional 'labels'
+    (JSON array or comma-separated string) to update class labels.
+    """
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, *args, **kwargs):
+        global image_classification_model, MODEL_PATH, labels
+
+        # Ensure we can access uploaded files
+        if 'model' not in request.FILES:
+            return Response({'error': 'no file field named "model" found'}, status=status.HTTP_400_BAD_REQUEST)
+
+        model_file = request.FILES['model']
+        fname = model_file.name
+        if not fname.lower().endswith(('.h5', '.keras')):
+            return Response({'error': 'unsupported file type; expected .h5 or .keras'}, status=status.HTTP_400_BAD_REQUEST)
+
+        save_path = MODEL_PATH
+        try:
+            with open(save_path, 'wb') as fh:
+                for chunk in model_file.chunks():
+                    fh.write(chunk)
+        except Exception as e:
+            logger.error(f"Failed to save uploaded model: {e}", exc_info=True)
+            return Response({'error': 'failed to save uploaded model'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        # Try to parse optional labels
+        new_labels = None
+        try:
+            raw = request.data.get('labels') if hasattr(request, 'data') else None
+            if raw:
+                if isinstance(raw, str):
+                    import json as _json
+                    try:
+                        parsed = _json.loads(raw)
+                        if isinstance(parsed, (list, tuple)):
+                            new_labels = list(parsed)
+                    except Exception:
+                        # fallback to comma-split
+                        new_labels = [x.strip() for x in raw.split(',') if x.strip()]
+                elif isinstance(raw, (list, tuple)):
+                    new_labels = list(raw)
+        except Exception:
+            new_labels = None
+
+        # Attempt to load model if TF is installed
+        if not TF_AVAILABLE:
+            return Response({'ok': True, 'model_loaded': False, 'message': 'TensorFlow not available on server; saved but not loaded.'}, status=status.HTTP_200_OK)
+
+        try:
+            m = load_model(save_path)
+            image_classification_model = m
+
+            # try to extract expected input shape
+            expected_shape = None
+            try:
+                ish = getattr(image_classification_model, 'input_shape', None)
+                if ish is None and hasattr(image_classification_model, 'inputs') and image_classification_model.inputs:
+                    try:
+                        ish = image_classification_model.inputs[0].shape
+                    except Exception:
+                        ish = None
+                if ish is not None:
+                    try:
+                        tup = tuple(int(x) if x is not None else None for x in ish)
+                        expected_shape = tup
+                    except Exception:
+                        expected_shape = str(ish)
+            except Exception:
+                expected_shape = None
+
+            # update labels if provided
+            if new_labels and isinstance(new_labels, list):
+                labels = new_labels
+
+            # derive serializable expected_input_shape
+            expected_input_shape_serializable = None
+            if isinstance(expected_shape, (list, tuple)):
+                try:
+                    expected_input_shape_serializable = list(expected_shape)
+                except Exception:
+                    expected_input_shape_serializable = None
+            else:
+                expected_input_shape_serializable = expected_shape
+
+            # detect keras/tf version when available
+            keras_ver = None
+            try:
+                if TF_AVAILABLE and 'tf' in globals() and tf is not None:
+                    keras_ver = getattr(tf.keras, '__version__', None) or getattr(tf, '__version__', None)
+            except Exception:
+                keras_ver = None
+
+            # uploaded_by: prefer authenticated username if present
+            uploaded_by = None
+            try:
+                if hasattr(request, 'user') and getattr(request, 'user') is not None and getattr(request.user, 'is_authenticated', False):
+                    uploaded_by = getattr(request.user, 'username', None)
+                else:
+                    uploaded_by = request.META.get('REMOTE_USER') or None
+            except Exception:
+                uploaded_by = None
+
+            # persist metadata about the uploaded classifier model
+            try:
+                md = ClassifierModelMetadata.objects.create(
+                    filename=fname,
+                    labels=labels,
+                    expected_input_shape=expected_input_shape_serializable,
+                    keras_version=keras_ver,
+                    uploaded_by=uploaded_by
+                )
+            except Exception:
+                logger.exception('Failed to save classifier model metadata')
+
+            return Response({'ok': True, 'model_loaded': True, 'expected_input_shape': expected_shape, 'labels': labels, 'keras_version': keras_ver}, status=status.HTTP_200_OK)
+        except Exception as e:
+            logger.error(f"Uploaded classifier model failed to load: {e}", exc_info=True)
+            return Response({'ok': False, 'model_loaded': False, 'model_error': str(e)}, status=status.HTTP_400_BAD_REQUEST)

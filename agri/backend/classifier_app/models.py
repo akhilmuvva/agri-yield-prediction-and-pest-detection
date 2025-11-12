@@ -16,3 +16,16 @@ class PredictionResult(models.Model):
 
     def __str__(self):
         return f"Prediction for {self.image.name} at {self.timestamp}"
+
+
+class ClassifierModelMetadata(models.Model):
+    """Stores metadata about uploaded classifier models (labels, filename)."""
+    filename = models.CharField(max_length=255)
+    labels = models.JSONField(blank=True, null=True)
+    expected_input_shape = models.JSONField(blank=True, null=True)
+    keras_version = models.CharField(max_length=64, blank=True, null=True)
+    uploaded_by = models.CharField(max_length=150, blank=True, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"ClassifierModelMetadata(id={self.id}, file={self.filename})"

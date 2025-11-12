@@ -23,9 +23,7 @@ export default function Nav() {
           <NavLink to="/pest" className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
             Pest Detection
           </NavLink>
-          <NavLink to="/model-admin" className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
-            Model Admin
-          </NavLink>
+          {/** Model Admin removed from navigation */}
         </nav>
       </div>
     </header>

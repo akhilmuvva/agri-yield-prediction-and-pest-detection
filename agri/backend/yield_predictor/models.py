@@ -19,6 +19,8 @@ class ModelMetadata(models.Model):
     expected_features = models.IntegerField(blank=True, null=True)
     # feature_names: ordered list of feature names (first two could be fertilizer,rainfall)
     feature_names = models.JSONField(blank=True, null=True)
+    # runtime: records which runtime the uploaded model uses (e.g. 'keras','onnx','torch')
+    runtime = models.CharField(max_length=20, blank=True, null=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

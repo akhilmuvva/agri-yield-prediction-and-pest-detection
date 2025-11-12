@@ -1,0 +1,69 @@
+name: CI - Full Django tests with Mongo
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test-with-mongo-full:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:6
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd="mongosh --eval 'db.adminCommand({ ping: 1 })'" \
+          --health-interval=10s --health-timeout=5s --health-retries=5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/backend/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install dependencies
+        working-directory: ./agri/backend
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; else pip install -r <(echo "django\ndjangorestframework\npymongo"); fi
+
+      - name: Wait for Mongo to be ready
+        run: |
+          python - <<'PY'
+            import time
+            from pymongo import MongoClient
+            uri = 'mongodb://127.0.0.1:27017'
+            for i in range(30):
+                try:
+                    client = MongoClient(uri, serverSelectionTimeoutMS=2000)
+                    client.admin.command('ping')
+                    print('Mongo ready')
+                    break
+                except Exception:
+                    time.sleep(1)
+            else:
+                raise SystemExit('Mongo did not become ready')
+          PY
+
+      - name: Run full Django test suite
+        working-directory: ./agri/backend
+        env:
+          MONGODB_URI: 'mongodb://127.0.0.1:27017'
+          MONGODB_TEST_COLLECTION_PREFIX: 'ci_mm_test'
+        run: |
+          python manage.py migrate --noinput
+          python manage.py test -v 2
