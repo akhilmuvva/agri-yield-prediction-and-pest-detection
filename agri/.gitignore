@@ -1,0 +1,24 @@
+# Ignore model artifacts and heavy binaries
+*.pt
+*.onnx
+*.h5
+
+# Local DB and exported patches
+backend/db.sqlite3
+agri_changes.patch
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Node/Vite / build artifacts
+node_modules/
+dist/
+build/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# VSCode
+.vscode/
